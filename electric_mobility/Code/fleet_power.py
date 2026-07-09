@@ -40,6 +40,15 @@ SCENARIO_COLORS = {
     "High":   "#27ae60",
 }
 
+VEHICLE_COLORS = {
+    "SUV":            "#5dade2",
+    "Truck":          "#a569bd",
+    "PickUp":         "#f39c12",
+    "Bus":            "#e74c3c",
+    "Motorcycle":     "#27ae60",
+    "Micromobilidad": "#7f8c8d",
+}
+
 CALC_ISLANDS = ["San Cristobal", "Isabela", "Santa Cruz", "Galápagos"]
 
 # Nombres exactos en el Excel de prospectiva (con tildes)
@@ -123,6 +132,37 @@ def run(grid_p_profiles: dict):
 
     plot_results(all_power, all_energy)
     return all_power, all_energy
+
+
+def get_fleet_counts(island: str, scenario: str) -> dict:
+    """Cantidad de vehículos por año para cada tipo de flota, en una isla/escenario.
+
+    Returns:
+        {fleet_key: np.ndarray(len(YEARS))}
+    """
+    section = read_island_section(SCENARIOS[scenario], ISLAND_EXCEL_NAME[island])
+    counts  = {}
+    for fleet_key in SHEET_TO_FLEET.values():
+        if fleet_key == "Truck":
+            counts[fleet_key] = (get_counts(section, HEAVY_TRUCK_ROWS[0]) +
+                                  get_counts(section, HEAVY_TRUCK_ROWS[1]))
+        else:
+            counts[fleet_key] = get_counts(section, FLEET_NAME_MAP[fleet_key])
+    return counts
+
+
+def save_grid_profiles(grid_p_profiles: dict, path: str = "output/grid_profiles.pkl") -> None:
+    """Guarda los perfiles de potencia de un solo vehículo por isla/tipo (kW, 86400 pts)."""
+    import pickle
+    with open(path, "wb") as f:
+        pickle.dump(grid_p_profiles, f)
+    print(f"Perfiles de vehículo guardados en {path}")
+
+
+def load_grid_profiles(path: str = "output/grid_profiles.pkl") -> dict:
+    import pickle
+    with open(path, "rb") as f:
+        return pickle.load(f)
 
 
 def save_results(all_power: dict, all_energy: dict, path: str = "output/fleet_results.pkl") -> None:

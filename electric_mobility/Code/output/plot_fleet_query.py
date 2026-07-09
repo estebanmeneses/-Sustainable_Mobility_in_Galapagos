@@ -8,41 +8,68 @@ import fleet_power
 # ============================================================
 #  CONFIGURACIÓN — editar aquí
 # ============================================================
-YEAR     = 2050
-ISLAND   = "Galápagos"   # "San Cristobal" | "Isabela" | "Santa Cruz" | "Galápagos"
-SCENARIO = "High"         # "Low" | "Medium" | "High"
+YEARS      = [2030, 2035, 2040, 2045, 2050]
+ISLANDS    = ["San Cristobal", "Isabela", "Santa Cruz", "Galápagos"]
+SCENARIOS  = ["Low", "Medium", "High"]   # se grafican juntos, superpuestos
+OUTPUT_DIR = os.path.join("results", "fleet_power")
+SHOW       = False   # True para abrir cada figura en pantalla además de guardarla
 # ============================================================
 
-all_power, all_energy, YEARS = fleet_power.load_results()
+all_power, all_energy, ALL_YEARS = fleet_power.load_results()
+t_seg = np.arange(86400)
+t_h   = t_seg / 3600.0
 
-y_idx      = YEARS.index(YEAR)
-t_seg      = np.arange(86400)
-t_h        = t_seg / 3600.0
 
-potencia_mw  = all_power[ISLAND][SCENARIO][y_idx]    # MW, 86400 valores
-energia_mwh  = all_energy[ISLAND][SCENARIO][y_idx]   # MWh acumulado, 86400 valores
+def safe_name(island: str) -> str:
+    return island.replace(" ", "_").replace("á", "a").replace("ó", "o")
 
-print(f"Isla: {ISLAND} | Escenario: {SCENARIO} | Año: {YEAR}")
-print(f"  Potencia pico:       {potencia_mw.max():.4f} MW")
-print(f"  Energía total diaria:{energia_mwh[-1]:.4f} MWh")
-print(f"  Arrays listos: potencia_mw[86400], energia_mwh[86400]")
 
-# --- Gráfica ---
-fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(13, 8), sharex=True)
-color = fleet_power.SCENARIO_COLORS[SCENARIO]
+def plot_case(island: str, year: int, save_path: str) -> None:
+    y_idx = ALL_YEARS.index(year)
 
-ax1.plot(t_h, potencia_mw, color=color, linewidth=1.2)
-ax1.set_title(f"Potencia — {ISLAND} | {SCENARIO} | {YEAR}")
-ax1.set_ylabel("Potencia (MW)")
-ax1.grid(True, linestyle="--", alpha=0.4)
+    print(f"Isla: {island} | Año: {year}")
+    for scenario in SCENARIOS:
+        potencia_mw = all_power[island][scenario][y_idx]
+        energia_mwh = all_energy[island][scenario][y_idx]
+        print(f"  [{scenario:6s}] Potencia pico: {potencia_mw.max():.4f} MW | "
+              f"Energía total diaria: {energia_mwh[-1]:.4f} MWh")
 
-ax2.plot(t_h, energia_mwh, color=color, linewidth=1.2)
-ax2.set_title("Energía acumulada desde medianoche")
-ax2.set_ylabel("Energía (MWh)")
-ax2.set_xlabel("Hora del día (h)")
-ax2.grid(True, linestyle="--", alpha=0.4)
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(13, 8), sharex=True)
 
-plt.xlim(0, 24)
-plt.xticks(np.arange(0, 25, 1))
-fig.tight_layout()
-plt.show()
+    for scenario in SCENARIOS:
+        color       = fleet_power.SCENARIO_COLORS[scenario]
+        potencia_mw = all_power[island][scenario][y_idx]
+        energia_mwh = all_energy[island][scenario][y_idx]
+        ax1.plot(t_h, potencia_mw, color=color, linewidth=1.2, label=scenario)
+        ax2.plot(t_h, energia_mwh, color=color, linewidth=1.2, label=scenario)
+
+    ax1.set_title(f"Potencia — {island} | {year}")
+    ax1.set_ylabel("Potencia (MW)")
+    ax1.legend(loc="upper right", frameon=True)
+    ax1.grid(True, linestyle="--", alpha=0.4)
+
+    ax2.set_title("Energía acumulada desde medianoche")
+    ax2.set_ylabel("Energía (MWh)")
+    ax2.set_xlabel("Hora del día (h)")
+    ax2.legend(loc="upper left", frameon=True)
+    ax2.grid(True, linestyle="--", alpha=0.4)
+
+    plt.xlim(0, 24)
+    plt.xticks(np.arange(0, 25, 1))
+    fig.tight_layout()
+
+    fig.savefig(save_path, dpi=150)
+    print(f"  Guardado: {save_path}")
+
+    if SHOW:
+        plt.show()
+    plt.close(fig)
+
+
+if __name__ == "__main__":
+    for year in YEARS:
+        year_dir = os.path.join(OUTPUT_DIR, str(year))
+        os.makedirs(year_dir, exist_ok=True)
+        for island in ISLANDS:
+            save_path = os.path.join(year_dir, f"{safe_name(island)}.png")
+            plot_case(island, year, save_path)

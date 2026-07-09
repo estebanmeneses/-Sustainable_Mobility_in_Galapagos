@@ -64,5 +64,6 @@ if __name__ == "__main__":
         vehicle_cycle.run_multi_island_analysis()
     write_energy_excel(band_kwh)
     write_soc_excel(soc_ch_profiles)
+    fleet_power.save_grid_profiles(grid_p_profiles)
     all_power, all_energy = fleet_power.run(grid_p_profiles)
     fleet_power.save_results(all_power, all_energy)
