@@ -7,10 +7,10 @@ from config import SPEED_LIMIT_URBAN, SPEED_LIMIT_RURAL
 
 
 def load_wltc_cycle(class_num: int):
-    """Carga y escala el ciclo WLTC para la clase dada (1, 2 o 3).
+    """Loads and scales the WLTC cycle for the given class (1, 2 or 3).
 
-    Retorna (city_phase_data, highway_phase_data) como DataFrames con
-    las velocidades ya escaladas a los límites de Galápagos.
+    Returns (city_phase_data, highway_phase_data) as DataFrames with
+    speeds scaled to the Galapagos speed limits.
     """
     csv_path = os.path.join("data_cycles", f"data_class{class_num}.csv")
     df = pd.read_csv(csv_path)

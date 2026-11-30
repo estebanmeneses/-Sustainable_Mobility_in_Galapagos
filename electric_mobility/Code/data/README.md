@@ -1,105 +1,111 @@
-# Datos de entrada
+# Input data
 
-Esta carpeta contiene los archivos de entrada del modelo:
+This folder contains the input file of the model:
 
-| Archivo | Descripción |
+| File | Description |
 |---|---|
-| `full_activity_profile.xlsx` | Perfil de actividad, carga y parámetros técnicos por vehículo e isla |
-| `Prospectiva_Transporte_T_Galapagos.xlsx` | Proyecciones de flota EV por escenario (Low / Medium / High), isla y año |
+| `full_activity_profile.xlsx` | Activity profile, charging and technical parameters per vehicle and island |
+
+The electric fleet per scenario (Low / Medium / High), island and year is read from the OSeMOSYS results in
+`results/osemosys_fleet_results/TotalCapacityAnnual_<scenario>.csv` (see the main [README](../README.md)).
 
 ---
 
 ## `full_activity_profile.xlsx`
 
-Este archivo define el comportamiento diario de cada tipo de vehículo: cuándo y cómo se mueve, cuándo se carga, y cuáles son sus parámetros físicos. El código lo lee pero **solo escribe en Q12:Q14** (distancias calculadas); el resto puede editarse libremente.
+This file defines the daily behaviour of each vehicle type: when and how it moves, when it charges and its physical parameters. The code reads it but **only writes to Q12:Q14** (computed distances); everything else can be edited freely.
 
 ---
 
-## Estructura del archivo
+## File structure
 
-El libro tiene **6 hojas**, una por tipo de vehículo:
+The workbook has **6 sheets**, one per vehicle type:
 
 `SUV` · `Truck` · `PickUp` · `Bus` · `Motorcycle` · `Micromobilidad`
 
-Dentro de cada hoja hay **3 bloques apilados**, uno por isla, en este orden:
+Each sheet contains **3 stacked blocks**, one per island, in this order:
 1. San Cristóbal
 2. Isabela
 3. Santa Cruz
 
 ---
 
-## Sección de actividad (trayectos)
+## Activity section (trips)
 
-Cada fila representa un trayecto dentro del día. Las columnas son:
+Each row is a trip within the day. The columns are:
 
-| Columna | Contenido | Valores válidos |
+| Column | Content | Valid values |
 |---|---|---|
-| A | Etiqueta / descripción del trayecto | texto libre |
-| B | Hora de inicio | `HH:MM:SS` |
-| C | Hora de fin | `HH:MM:SS` |
-| D | Tipo de ruta | `Low` · `Medium` · `Mixed` |
-| E | Tipo de vía | `Asphalted` · `Gravel` |
-| F | Archivo de elevación (sin `.csv`) | nombre de archivo en `elevation_data/<Isla>/` · `-` si no aplica |
-| G | Notas / descripción | texto libre (ignorado por el código) |
+| A | Island label | text |
+| B | Start time | `HH:MM:SS` |
+| C | End time | `HH:MM:SS` |
+| D | Route type | `Low` · `Medium` · `Mixed` |
+| E | Road quality | `Asphalted` · `Gravel` · `Mixed` |
+| F | Elevation file (without `.csv`) | file name in `elevation_data/<Island>/` · `-` if not applicable |
+| G | Notes / description | free text (ignored by the code) |
 
-**Sobre el tipo de ruta:**
-- `Low` → usa el ciclo de conducción urbano (velocidad máx. 35 km/h)
-- `Medium` → usa el ciclo de conducción de carretera (velocidad máx. 80 km/h)
-- `Mixed` → divide el trayecto en 4 segmentos: Low 25% · Medium 25% · Low 25% · Medium 25%
+**Route type:**
+- `Low` → urban driving cycle (max. speed 35 km/h)
+- `Medium` → rural driving cycle (max. speed 80 km/h)
+- `Mixed` → splits the trip into 4 segments: Low 25% · Medium 25% · Low 25% · Medium 25%
 
-**Sobre el archivo de elevación:**
-- El nombre debe corresponder a un archivo `.csv` dentro de `elevation_data/<Isla>/`
-- Si no existe o se pone `-`, el código asume pendiente cero (plano)
+**Road quality:** rolling resistance coefficient `Asphalted` = 0.01, `Gravel` = 0.025, `Mixed` = 0.0175.
+
+**Elevation file:**
+- The name must match a `.csv` file in `elevation_data/<Island>/`
+- If it does not exist or is set to `-`, the code assumes zero grade (flat)
 
 ---
 
-## Sección de carga
+## Charging section
 
-Cada fila define una ventana de carga durante el día:
+Each row defines a charging window during the day:
 
-| Columna | Contenido | Valores válidos |
+| Column | Content | Valid values |
 |---|---|---|
-| I | Hora de inicio de carga | `HH:MM:SS` |
-| J | Hora de fin de carga | `HH:MM:SS` |
-| K | Tipo de cargador | ver tabla abajo |
-| L | Notas | texto libre (ignorado) |
+| I | Charging start time | `HH:MM:SS` |
+| J | Charging end time | `HH:MM:SS` |
+| K | Charger type | see table below |
+| L | Notes | free text (ignored) |
 
-**Tipos de cargador disponibles** (definidos en `config.py`):
+**Available charger types** (defined in `config.py`):
 
-| Tipo | Potencia |
+| Type | Power |
 |---|---|
 | `Fast` | 80 kW |
-| `Semi-Fast` | 25 kW |
-| `Home` | 8 kW |
+| `Semi-Fast` | 22 kW |
+| `Home` | 7 kW |
 | `Heavy-vehicle` | 50 kW |
 | `Motorcycle` | 0.42 kW |
 | `Micromobility` | 0.084 kW |
 
 ---
 
-## Parámetros técnicos del vehículo
+## Vehicle technical parameters
 
-Se ubican a la derecha de la hoja. La columna O contiene el nombre del parámetro y la columna P su valor numérico.
+Located on the right side of each sheet. Column O contains the parameter name and column P its value.
 
-| Parámetro | Descripción |
+| Parameter | Description |
 |---|---|
-| `Total Mass` | Masa total del vehículo [kg] — determina si se usa WLTC o WHVC (umbral: 6 000 kg) |
-| `Battery Capacity` | Capacidad de la batería [kWh] |
-| `Power to Tare Mass Ratio (PMR)` | Relación potencia/masa en vacío — determina la clase WLTC (1/2/3) |
-| `Motor Power` | Potencia máxima del motor [kW] |
-| `Drag Coefficient` | Coeficiente aerodinámico (Cd) |
-| `Frontal Area` | Área frontal del vehículo [m²] |
-| `Wheel Radius` | Radio de la rueda [m] |
-| `Regenerative Braking Efficiency` | Eficiencia del frenado regenerativo (0–1) |
+| `Total Mass` | Total vehicle mass [kg] — selects WLTC or WHVC (threshold: 3,500 kg, light-/heavy-duty limit) |
+| `Battery Capacity` | Battery capacity [kWh] |
+| `Power to Tare Mass Ratio (PMR)` | Rated power to kerb mass ratio [W/kg] — selects the WLTC class (1/2/3) |
+| `Drag Coefficient` | Aerodynamic drag coefficient (Cd) |
+| `Frontal Area` | Vehicle frontal area [m²] |
+| `Motor efficiency` | Powertrain efficiency in traction (0–1) |
+| `Generator efficiency` | Efficiency in regeneration (0–1) |
+| `Recovery factor` | Fraction of braking energy that is recovered (0–1) |
+
+The expected daily distance per island is entered in P12:P14 (`Expected distance (km)`).
 
 ---
 
-## Columnas de solo lectura (escritas por el código)
+## Cells written by the code
 
-| Celda | Contenido |
+| Cell | Content |
 |---|---|
-| Q12 | Distancia diaria calculada — San Cristóbal [km] |
-| Q13 | Distancia diaria calculada — Isabela [km] |
-| Q14 | Distancia diaria calculada — Santa Cruz [km] |
+| Q12 | Computed daily distance — San Cristóbal [km] |
+| Q13 | Computed daily distance — Isabela [km] |
+| Q14 | Computed daily distance — Santa Cruz [km] |
 
-> Estas celdas se sobreescriben cada vez que se corre `main.py`. No editarlas manualmente.
+> These cells are overwritten every time `main.py` runs. Do not edit them manually.

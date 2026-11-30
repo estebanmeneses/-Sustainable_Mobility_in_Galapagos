@@ -1,16 +1,23 @@
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 
-FLEET_FILE = "data/Prospectiva_Transporte_T_Galapagos.xlsx"
+import plot_style
+
+FLEET_FILE_PATTERN = "results/osemosys_fleet_results/TotalCapacityAnnual_{}.csv"
 YEARS      = list(range(2019, 2051))
 PLOT_YEAR  = 2030   # editable
 
+# OSeMOSYS TotalCapacityAnnual is given in thousands of vehicles
+OSEMOSYS_UNIT = 1000.0
+
 SCENARIOS = {
-    "Low":    "Flota_low_text",
-    "Medium": "Flota_medium_text",
-    "High":   "Flota_high_text",
+    "Low":    "low",
+    "Medium": "medium",
+    "High":   "high",
 }
+FLEET_FILES = [FLEET_FILE_PATTERN.format(s) for s in SCENARIOS.values()]
 
 SHEET_TO_FLEET = {
     "SUV":            "SUV",
@@ -21,96 +28,76 @@ SHEET_TO_FLEET = {
     "Micromobilidad": "Micromobilidad",
 }
 
-FLEET_NAME_MAP = {
-    "PickUp":         "Camioneta (taxi)-electrica",
-    "SUV":            "Vehículo eléctrico -electricidad",
-    "Bus":            "Bus y furgoneta - electrica",
-    "Motorcycle":     "Motocicleta-electrica",
-    "Micromobilidad": "Micromo",
+# OSeMOSYS electric technologies that make up each fleet type
+FLEET_TECHNOLOGIES = {
+    "SUV":            ["TXE_auto"],
+    "Truck":          ["TXE_Camion", "TXE_Especial"],
+    "PickUp":         ["TXE_neta"],
+    "Bus":            ["TXE_Bus_furgo"],
+    "Motorcycle":     ["TXE_moto"],
+    "Micromobilidad": ["TXE_Micromo"],
 }
 
-HEAVY_TRUCK_ROWS = [
-    "Camión- electrico",
-    "Especial (tanqueros, volquetas, etc.)-electrica",
-]
-
-SCENARIO_COLORS = {
-    "Low":    "#5dade2",
-    "Medium": "#f39c12",
-    "High":   "#27ae60",
-}
-
-VEHICLE_COLORS = {
-    "SUV":            "#5dade2",
-    "Truck":          "#a569bd",
-    "PickUp":         "#f39c12",
-    "Bus":            "#e74c3c",
-    "Motorcycle":     "#27ae60",
-    "Micromobilidad": "#7f8c8d",
-}
+SCENARIO_COLORS = plot_style.SCENARIO_COLORS
+VEHICLE_COLORS  = plot_style.VEHICLE_COLORS
 
 CALC_ISLANDS = ["San Cristobal", "Isabela", "Santa Cruz", "Galápagos"]
 
-# Nombres exactos en el Excel de prospectiva (con tildes)
-ISLAND_EXCEL_NAME = {
-    "San Cristobal": "San Cristóbal",
-    "Isabela":       "Isabela",
-    "Santa Cruz":    "Santa Cruz",
+# OSeMOSYS region codes
+OSEMOSYS_REGION = {
+    "San Cristobal": "SC",
+    "Isabela":       "IS",
+    "Santa Cruz":    "STC",
 }
 
 
-def read_island_section(fleet_sheet_name: str, island_name: str) -> pd.DataFrame:
-    df    = pd.read_excel(FLEET_FILE, sheet_name=fleet_sheet_name)
-    col0  = df.columns[0]
-    mask  = df[col0].astype(str).str.contains(island_name, na=False)
-    pos   = int(df[mask].index[0])
-    section = df.iloc[pos + 1: pos + 17].copy().set_index(col0)
-    year_cols = [c for c in section.columns
-                 if isinstance(c, (int, float)) and 2019 <= int(c) <= 2050]
-    section = section[year_cols].fillna(0)
-    section.columns = [int(c) for c in section.columns]
-    return section
+@lru_cache(maxsize=None)
+def read_capacity(scenario_file: str) -> pd.DataFrame:
+    """Annual capacity per region and technology, in vehicles.
+
+    Returns a DataFrame indexed by (REGION, TECHNOLOGY) with one column per year.
+    Technologies or years absent from the file are zero.
+    """
+    df    = pd.read_csv(FLEET_FILE_PATTERN.format(scenario_file))
+    table = df.pivot_table(index=["REGION", "TECHNOLOGY"], columns="YEAR",
+                           values="VALUE", aggfunc="sum")
+    return table.reindex(columns=YEARS).fillna(0) * OSEMOSYS_UNIT
 
 
-def get_counts(section: pd.DataFrame, fleet_name: str) -> np.ndarray:
-    idx     = section.index.astype(str)
-    matches = [i for i in idx if fleet_name.strip().lower() in i.strip().lower()]
-    if not matches:
-        print(f"    ADVERTENCIA: '{fleet_name}' no encontrado en sección de flota")
-        return np.zeros(len(YEARS))
-    return section.loc[matches[0]].reindex(YEARS, fill_value=0).values.astype(float)
+def get_counts(island: str, scenario: str, fleet_key: str) -> np.ndarray:
+    table  = read_capacity(SCENARIOS[scenario])
+    region = OSEMOSYS_REGION[island]
+    counts = np.zeros(len(YEARS))
+    for tech in FLEET_TECHNOLOGIES[fleet_key]:
+        if (region, tech) in table.index:
+            counts += table.loc[(region, tech)].values.astype(float)
+    return counts
 
 
 def run(grid_p_profiles: dict):
-    """Calcula la potencia y energía de flota por isla y escenario.
+    """Computes fleet power and energy per island and scenario.
 
     Args:
-        grid_p_profiles: {island: {sheet: np.ndarray(86400)}} en kW
+        grid_p_profiles: {island: {sheet: np.ndarray(86400)}} in kW
 
     Returns:
-        all_power  : {island: {scenario: np.ndarray(32, 86400)}} en MW
-        all_energy : {island: {scenario: np.ndarray(32, 86400)}} en MWh acumulado
+        all_power  : {island: {scenario: np.ndarray(32, 86400)}} in MW
+        all_energy : {island: {scenario: np.ndarray(32, 86400)}} cumulative MWh
     """
     real_islands = ["San Cristobal", "Isabela", "Santa Cruz"]
     all_power    = {isl: {} for isl in CALC_ISLANDS}
     all_energy   = {isl: {} for isl in CALC_ISLANDS}
 
-    for scenario_name, fleet_sheet in SCENARIOS.items():
-        print(f"\nEscenario: {scenario_name}")
+    for scenario_name in SCENARIOS:
+        print(f"\nScenario: {scenario_name}")
 
         for island in real_islands:
             print(f"  {island}...")
-            section      = read_island_section(fleet_sheet, ISLAND_EXCEL_NAME[island])
             power_matrix = np.zeros((len(YEARS), 86400))
 
             for vc_sheet, fleet_key in SHEET_TO_FLEET.items():
-                grid_p = grid_p_profiles[island][vc_sheet]   # kW, 86400 elementos
-
-                if fleet_key == "Truck":
-                    counts = (get_counts(section, HEAVY_TRUCK_ROWS[0]) +
-                              get_counts(section, HEAVY_TRUCK_ROWS[1]))
-                else:
-                    counts = get_counts(section, FLEET_NAME_MAP[fleet_key])
+                grid_p = grid_p_profiles[island][vc_sheet]   # kW, 86400 values
+                counts = get_counts(island, scenario_name, fleet_key)
 
                 for y_idx, count in enumerate(counts):
                     power_matrix[y_idx] += grid_p * count
@@ -118,11 +105,11 @@ def run(grid_p_profiles: dict):
             power_matrix /= 1000.0   # kW → MW
             all_power[island][scenario_name] = power_matrix
 
-        # Galápagos = suma de las 3 islas
+        # Galápagos = sum of the 3 islands
         galapagos = sum(all_power[isl][scenario_name] for isl in real_islands)
         all_power["Galápagos"][scenario_name] = galapagos
 
-    # Energía acumulada en MWh para todas las islas
+    # Cumulative energy in MWh for all islands
     for island in CALC_ISLANDS:
         for scenario_name, pm in all_power[island].items():
             em = np.zeros_like(pm)
@@ -135,28 +122,21 @@ def run(grid_p_profiles: dict):
 
 
 def get_fleet_counts(island: str, scenario: str) -> dict:
-    """Cantidad de vehículos por año para cada tipo de flota, en una isla/escenario.
+    """Number of vehicles per year for each fleet type, for one island/scenario.
 
     Returns:
         {fleet_key: np.ndarray(len(YEARS))}
     """
-    section = read_island_section(SCENARIOS[scenario], ISLAND_EXCEL_NAME[island])
-    counts  = {}
-    for fleet_key in SHEET_TO_FLEET.values():
-        if fleet_key == "Truck":
-            counts[fleet_key] = (get_counts(section, HEAVY_TRUCK_ROWS[0]) +
-                                  get_counts(section, HEAVY_TRUCK_ROWS[1]))
-        else:
-            counts[fleet_key] = get_counts(section, FLEET_NAME_MAP[fleet_key])
-    return counts
+    return {fleet_key: get_counts(island, scenario, fleet_key)
+            for fleet_key in SHEET_TO_FLEET.values()}
 
 
 def save_grid_profiles(grid_p_profiles: dict, path: str = "output/grid_profiles.pkl") -> None:
-    """Guarda los perfiles de potencia de un solo vehículo por isla/tipo (kW, 86400 pts)."""
+    """Saves the single-vehicle power profiles per island/type (kW, 86400 points)."""
     import pickle
     with open(path, "wb") as f:
         pickle.dump(grid_p_profiles, f)
-    print(f"Perfiles de vehículo guardados en {path}")
+    print(f"Vehicle profiles saved to {path}")
 
 
 def load_grid_profiles(path: str = "output/grid_profiles.pkl") -> dict:
@@ -169,7 +149,7 @@ def save_results(all_power: dict, all_energy: dict, path: str = "output/fleet_re
     import pickle
     with open(path, "wb") as f:
         pickle.dump({"power": all_power, "energy": all_energy, "years": YEARS}, f)
-    print(f"Resultados guardados en {path}")
+    print(f"Results saved to {path}")
 
 
 def load_results(path: str = "output/fleet_results.pkl") -> tuple:
@@ -179,55 +159,45 @@ def load_results(path: str = "output/fleet_results.pkl") -> tuple:
     return data["power"], data["energy"], data["years"]
 
 
+def plot_scenario_profiles(power_by_scenario: dict, energy_by_scenario: dict,
+                           island: str, year: int, save_path: str) -> None:
+    """Fleet power (a) and cumulative energy (b) of each scenario for one island and year."""
+    time_h = np.arange(86400) / 3600.0
+    fig, (ax1, ax2) = plot_style.figure(plot_style.WIDTH_MEDIUM, 100, nrows=2, sharex=True)
+
+    for scenario_name, power_mw in power_by_scenario.items():
+        style = dict(color=SCENARIO_COLORS[scenario_name],
+                     linestyle=plot_style.SCENARIO_LINESTYLES[scenario_name],
+                     linewidth=plot_style.LINE_NORMAL, label=scenario_name)
+        ax1.plot(time_h, power_mw, **style)
+        ax2.plot(time_h, energy_by_scenario[scenario_name], **style)
+
+    ax1.set_ylabel("Charging power [MW]")
+    ax1.set_ylim(bottom=0)
+    plot_style.panel_label(ax1, "a")
+
+    ax2.set_ylabel("Cumulative energy [MWh]")
+    ax2.set_ylim(bottom=0)
+    plot_style.panel_label(ax2, "b")
+    plot_style.time_axis(ax2)
+    plot_style.legend_below(fig, ncols=3, title="Scenario")
+
+    plot_style.save(fig, save_path)
+
+
 def plot_results(all_power: dict, all_energy: dict) -> None:
     import os
     output_dir = os.path.join("results", "fleet_power")
     os.makedirs(output_dir, exist_ok=True)
 
-    year_idx   = YEARS.index(PLOT_YEAR)
-    time_h     = np.arange(86400) / 3600.0
-    scenarios  = list(SCENARIO_COLORS.keys())   # orden fijo: Low, Medium, High
+    year_idx  = YEARS.index(PLOT_YEAR)
+    scenarios = list(SCENARIO_COLORS.keys())   # fixed order: Low, Medium, High
 
     for island in CALC_ISLANDS:
-        fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(13, 9), sharex=True)
-        fig.suptitle(f"Flota eléctrica — {island} ({PLOT_YEAR})", fontsize=14)
-
-        # Calcular offset vertical como 1.5 % del rango de potencia
-        p_vals  = np.concatenate([all_power[island][s][year_idx] for s in scenarios])
-        p_range = p_vals.max() - p_vals.min()
-        p_step  = p_range * 0.015
-
-        e_vals  = np.concatenate([all_energy[island][s][year_idx] for s in scenarios])
-        e_range = e_vals.max() - e_vals.min()
-        e_step  = e_range * 0.015
-
-        for i, scenario_name in enumerate(scenarios):
-            color  = SCENARIO_COLORS[scenario_name]
-            offset = i * p_step
-            ax1.plot(time_h, all_power[island][scenario_name][year_idx] + offset,
-                     color=color, linewidth=1.2, label=scenario_name)
-
-        ax1.set_ylabel("Potencia (MW)")
-        ax1.set_title("Potencia requerida de la red")
-        ax1.legend(loc="upper right", frameon=True)
-        ax1.grid(True, linestyle="--", alpha=0.4)
-
-        for i, scenario_name in enumerate(scenarios):
-            color  = SCENARIO_COLORS[scenario_name]
-            offset = i * e_step
-            ax2.plot(time_h, all_energy[island][scenario_name][year_idx] + offset,
-                     color=color, linewidth=1.2, label=scenario_name)
-
-        ax2.set_ylabel("Energía acumulada (MWh)")
-        ax2.set_xlabel("Hora del día (h)")
-        ax2.set_title("Energía consumida acumulada desde medianoche")
-        ax2.legend(loc="upper left", frameon=True)
-        ax2.grid(True, linestyle="--", alpha=0.4)
-
-        plt.xlim(0, 24)
-        plt.xticks(np.arange(0, 25, 1))
-        fig.tight_layout()
-
         safe_island = island.replace(" ", "_").replace("á", "a").replace("ó", "o")
-        fig.savefig(os.path.join(output_dir, f"{safe_island}_{PLOT_YEAR}.png"), dpi=150)
-
+        plot_scenario_profiles(
+            {s: all_power[island][s][year_idx] for s in scenarios},
+            {s: all_energy[island][s][year_idx] for s in scenarios},
+            island, PLOT_YEAR,
+            os.path.join(output_dir, f"{safe_island}_{PLOT_YEAR}.png"),
+        )

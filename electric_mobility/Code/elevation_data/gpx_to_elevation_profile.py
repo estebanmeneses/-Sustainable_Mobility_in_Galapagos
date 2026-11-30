@@ -25,14 +25,20 @@ def extract_elevation_profile(gpx_file):
 
                 prev_point = point
 
+    if len(elevations) < 2 or any(e is None for e in elevations):
+        raise ValueError(
+            f"'{gpx_file}' has no track with elevation (<trk>/<trkpt> with <ele>). "
+            "Export the route as a GPX Track.")
     return np.array(distances), np.array(elevations)
 
 
 def resample_uniform_distance(distances, elevations, step=50):
     """
-    Remuestrea a distancia uniforme (ej: cada 50 m)
+    Resamples to a uniform distance step (e.g. every 50 m)
     """
     new_dist = np.arange(0, distances[-1], step)
+    if distances[-1] - new_dist[-1] > 1e-6:
+        new_dist = np.append(new_dist, distances[-1])
     f = interp1d(distances, elevations, fill_value="extrapolate")
     new_elev = f(new_dist)
     return new_dist, new_elev
@@ -40,9 +46,9 @@ def resample_uniform_distance(distances, elevations, step=50):
 
 def theta_from_gpx(distances, elevations):
     """
-    Calcula θ(s) con filtrado robusto
+    Computes θ(s) with robust filtering
     """
-    # Filtrado fuerte para evitar ruido en derivada
+    # Strong smoothing to avoid noise in the derivative
     window = min(11, len(elevations) - 1)
     if window % 2 == 0:
         window -= 1
@@ -57,7 +63,7 @@ def theta_from_gpx(distances, elevations):
     slope = dh / dx
     theta = np.arctan(slope)
 
-    # Limitar valores físicamente posibles (±10°)
+    # Limit to physically plausible values (±10°)
     theta = np.clip(theta, np.radians(-10), np.radians(10))
 
     theta = np.append(theta, theta[-1])
@@ -83,21 +89,21 @@ def plot_profiles(distances, elevations, theta_dist, time_axis, theta_time):
     theta_dist_deg = np.degrees(theta_dist)
     theta_time_deg = np.degrees(theta_time)
 
-    # Elevación
+    # Elevation
     axs[0].plot(distances / 1000, elevations)
     axs[0].set_title('Elevation Profile')
     axs[0].set_ylabel('Elevation (m)')
     axs[0].set_xlabel('Distance (km)')
     axs[0].grid(True)
 
-    # Theta vs distancia
+    # Theta vs distance
     axs[1].plot(distances / 1000, theta_dist_deg)
     axs[1].set_title('Slope Angle θ (vs Distance)')
     axs[1].set_ylabel('Theta (deg)')
     axs[1].set_xlabel('Distance (km)')
     axs[1].grid(True)
 
-    # Theta vs tiempo
+    # Theta vs time
     axs[2].plot(time_axis / 3600, theta_time_deg)
     axs[2].set_title('Slope Angle θ (vs Time)')
     axs[2].set_ylabel('Theta (deg)')
@@ -107,36 +113,66 @@ def plot_profiles(distances, elevations, theta_dist, time_axis, theta_time):
     plt.tight_layout()
     plt.show()
 
-def save_theta_profile(time_axis, theta_time, filename="Ayora-Bellavista.csv"):
+def save_theta_profile(time_axis, theta_time, filename="Villamil-Tomas.csv"):
     """
-    Guarda los datos de tiempo y ángulo de inclinación en un archivo CSV.
+    Saves the time and slope angle data to a CSV file.
     """
     df = pd.DataFrame({
         'time_s': time_axis,
         'theta_rad': theta_time
     })
     df.to_csv(filename, index=False)
-    print(f"Archivo guardado exitosamente como: {filename}")
+    print(f"File saved as: {filename}")
+
+def save_distance_profile(gpx_file, csv_file, step=50):
+    """Saves the route profile as a function of distance: distance_m, elevation_m, theta_rad."""
+    dist_raw, elev_raw = extract_elevation_profile(gpx_file)
+    dist, elev = resample_uniform_distance(dist_raw, elev_raw, step=step)
+    theta_dist, elev_smooth = theta_from_gpx(dist, elev)
+    pd.DataFrame({
+        "distance_m": dist,
+        "elevation_m": elev_smooth,
+        "theta_rad": theta_dist,
+    }).to_csv(csv_file, index=False)
+    print(f"{csv_file}: L = {dist[-1] / 1000:.2f} km, "
+          f"elevation change = {elev_smooth[-1] - elev_smooth[0]:+.0f} m")
+
+
+# CSV -> source GPX
+ROUTES = {
+    "Isabela/Villamil-TomasBerlanga.csv":
+        "Isabela/Kasa Mar- Puerto Villamil - Tomas de Berlanga.gpx",
+    "Isabela/TomasBerlanga-Villamil.csv":
+        "Isabela/Tomas de Berlanga - Kasa Mar- Puerto Villamil.gpx",
+    "San_Cristobal/Loberia-PuertoBaquerizo.csv":
+        "San_Cristobal/La Loberia- Parroquia El Progresso - Puerto Baquerizo Moreno.gpx",
+    "San_Cristobal/PuertoBaquerizo-Loberia.csv":
+        "San_Cristobal/Puerto Baquerizo Moreno - La Loberia- Parroquia El Progresso.gpx",
+    "San_Cristobal/Progreso-PuertoBaquerizo.csv":
+        "San_Cristobal/Lucrecia Maria Bed - Breakfast- El Progreso - InTi Garden- Puerto Baquerizo Moreno.gpx",
+    "San_Cristobal/PuertoBaquerizo-Progreso.csv":
+        "San_Cristobal/InTi Garden- Puerto Baquerizo Moreno - Lucrecia Maria Bed - Breakfast- El Progreso.gpx",
+    "San_Cristobal/PuertoBaquerizo-PuertoChino.csv":
+        "San_Cristobal/InTi Garden- Puerto Baquerizo Moreno - Playa Puerto Chino- Parroquia El Progresso.gpx",
+    "San_Cristobal/PuertoChino-PuertoBaquerizo.csv":
+        "San_Cristobal/Playa Puerto Chino- Parroquia El Progresso - InTi Garden- Puerto Baquerizo Moreno.gpx",
+    "Santa_Cruz/Ayora-Bellavista.csv":
+        "Santa_Cruz/Black - White- Puerto Ayora - Bellavista.gpx",
+    "Santa_Cruz/Bellavista-Ayora.csv":
+        "Santa_Cruz/Bellavista - Black - White- Puerto Ayora.gpx",
+    "Santa_Cruz/Ayora-Cascajo.csv":
+        "Santa_Cruz/Santa Cruz- Puerto Ayora - Columpio Magico- Bellavista.gpx",
+    "Santa_Cruz/Cascajo-Ayora.csv":
+        "Santa_Cruz/Columpio Magico- Bellavista - Santa Cruz- Puerto Ayora.gpx",
+    "Santa_Cruz/Ayora-Itabaca.csv":
+        "Santa_Cruz/Puerto Ayora - Capitania- Parroquia Santa Rosa.gpx",
+    "Santa_Cruz/Itabaca-Ayora.csv":
+        "Santa_Cruz/Capitania- Parroquia Santa Rosa - Puerto Ayora.gpx",
+}
+
 
 if __name__ == "__main__":
-    gpx_file = "elevation_data/San_Cristobal/La Loberia- Parroquia El Progresso - Puerto Baquerizo Moreno.gpx"
-
-    # 1. Leer GPX
-    dist_raw, elev_raw = extract_elevation_profile(gpx_file)
-
-    # 2. Remuestrear (CLAVE)
-    dist, elev = resample_uniform_distance(dist_raw, elev_raw, step=50)
-
-    # 3. Calcular theta robusto
-    theta_dist, elev_smooth = theta_from_gpx(dist, elev)
-
-    # 4. Mapear a tiempo (ej: 1 hora)
-    time_axis, theta_time = resample_theta_to_time(
-        theta_dist, dist, total_time_s=3600
-    )
-
-    # --- NUEVO PASO: Guardar CSV ---
-    save_theta_profile(time_axis, theta_time, "elevation_data/San_Cristobal/Loberia-PuertoBaquerizo.csv")
-
-    # 5. Graficar
-    plot_profiles(dist, elev_smooth, theta_dist, time_axis, theta_time)
+    import os
+    for csv_rel, gpx_rel in ROUTES.items():
+        save_distance_profile(os.path.join("elevation_data", gpx_rel),
+                              os.path.join("elevation_data", csv_rel))

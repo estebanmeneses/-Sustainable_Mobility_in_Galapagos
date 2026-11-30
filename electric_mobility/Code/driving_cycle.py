@@ -1,10 +1,13 @@
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-from scipy.interpolate import interp1d
 import os
 
-from config import FRR_ASPHALTED, FRR_GRAVEL
+import plot_style
+
+from config import FRR_ASPHALTED, FRR_GRAVEL, FRR_MIXED, VEHICLE_MAX_SPEED, CITY_CYCLE_ONLY
+
+ROAD_FRR = {"asphalted": FRR_ASPHALTED, "gravel": FRR_GRAVEL, "mixed": FRR_MIXED}
 from utils import to_sec, load_vehicle_params, extract_island_data
 from data_cycles.wltc_loader import load_wltc_cycle
 from data_cycles.whvc_loader import load_whvc_cycle
@@ -36,30 +39,48 @@ def calculate_split_time(start_t, end_t, fraction):
     return f"{s_res // 3600:02d}:{(s_res % 3600) // 60:02d}:{s_res % 60:02d}"
 
 
-def load_and_resample_theta(csv_name, target_duration, island_folder=""):
-    if island_folder:
-        file_path = os.path.join("elevation_data", island_folder, f"{csv_name}.csv")
-    else:
-        file_path = os.path.join("elevation_data", f"{csv_name}.csv")
-    try:
-        df_route = pd.read_csv(file_path)
-        orig_time = df_route["time_s"].values
-        orig_theta = df_route["theta_rad"].values
-        new_time = np.linspace(0, orig_time[-1], target_duration)
-        f_interp = interp1d(orig_time, orig_theta, fill_value="extrapolate")
-        return f_interp(new_time)
-    except FileNotFoundError:
-        print(f"Warning: File {csv_name}.csv not found. Using theta=0.")
-        return np.zeros(target_duration)
+def load_route_profile(csv_name, island_folder=""):
+    """Reads the route profile (distance_m, elevation_m) generated from the GPX file."""
+    name = str(csv_name).replace("–", "-").replace("—", "-").strip()
+    file_path = os.path.join("elevation_data", island_folder, f"{name}.csv")
+    if not os.path.exists(file_path):
+        print(f"Warning: File {name}.csv not found. Using theta=0.")
+        return None
+    df_route = pd.read_csv(file_path)
+    if "distance_m" not in df_route.columns or "elevation_m" not in df_route.columns:
+        raise ValueError(f"{file_path} has no distance_m/elevation_m columns. "
+                         "Regenerate with: python elevation_data/gpx_to_elevation_profile.py")
+    return df_route["distance_m"].values, df_route["elevation_m"].values
 
 
-def generate_driving_profile(file_path, sheet_name, island=None):
-    """Genera v_24h, frr_profile y theta_24h para una hoja (y opcionalmente una isla)."""
+def theta_by_distance(v_kmh, route_dist_m, route_elev_m):
+    """Road grade per second from the vehicle position along the route: sin(θ) = Δh / Δs."""
+    ds = np.asarray(v_kmh, dtype=float) / 3.6
+    s_end = np.cumsum(ds)
+    s_start = s_end - ds
+    L = float(route_dist_m[-1])
+
+    h_end = np.interp(np.minimum(s_end, L), route_dist_m, route_elev_m)
+    h_start = np.interp(np.minimum(s_start, L), route_dist_m, route_elev_m)
+    dh = h_end - h_start
+
+    sin_theta = np.zeros_like(ds)
+    moving = ds > 0
+    sin_theta[moving] = dh[moving] / ds[moving]
+    theta = np.arcsin(np.clip(sin_theta, -1.0, 1.0))
+
+    s_total = float(s_end[-1]) if len(s_end) else 0.0
+    return theta, s_total, L, float(np.sum(dh))
+
+
+def generate_driving_profile(file_path, sheet_name, island=None, trip_log=None):
+    """Generates v_24h, frr_profile and theta_24h for a sheet (and optionally an island)."""
     tech_params = load_vehicle_params(file_path, sheet_name)
     pmr  = float(tech_params.get("Power to Tare Mass Ratio (PMR)", 0))
     mass = float(tech_params.get("Total Mass", 0))
 
-    use_whvc = mass > 6000
+    # Heavy-duty vehicles (> 3.5 t, categories N2/N3 and M2/M3): WHVC
+    use_whvc = mass > 3500
 
     if use_whvc:
         cycle_label = "WHVC"
@@ -79,6 +100,17 @@ def generate_driving_profile(file_path, sheet_name, island=None):
     island_folder = ISLAND_FOLDER.get(island, "") if island else ""
     city_vel    = city_phase["Speed"].values
     highway_vel = highway_phase["Speed"].values
+
+    if sheet_name in CITY_CYCLE_ONLY:
+        highway_vel = city_vel
+        print(f"  {sheet_name}: always uses the urban (Low) phase of the cycle")
+
+    v_max = VEHICLE_MAX_SPEED.get(sheet_name)
+    if v_max is not None:
+        def cap_speed(vel):
+            return vel * (v_max / vel.max()) if vel.max() > v_max else vel
+        city_vel, highway_vel = cap_speed(city_vel), cap_speed(highway_vel)
+        print(f"  {sheet_name}: maximum speed limited to {v_max:.0f} km/h")
 
     v_24h = np.zeros(86400)
     frr_profile = np.zeros(86400)
@@ -100,7 +132,10 @@ def generate_driving_profile(file_path, sheet_name, island=None):
         if duration <= 0:
             continue
 
-        frr_profile[t_start_idx:t_end_idx] = FRR_ASPHALTED if road_quality == "asphalted" else FRR_GRAVEL
+        if road_quality not in ROAD_FRR:
+            raise ValueError(f"Unknown road quality '{row.iloc[3]}' in sheet '{sheet_name}'"
+                             f"{f' ({island})' if island else ''}. Use Asphalted, Gravel or Mixed.")
+        frr_profile[t_start_idx:t_end_idx] = ROAD_FRR[road_quality]
 
         if route_type == "low":
             v_24h = fill_window(v_24h, start_t, end_t, city_vel)
@@ -115,47 +150,60 @@ def generate_driving_profile(file_path, sheet_name, island=None):
             v_24h = fill_window(v_24h, m2, m3, city_vel)
             v_24h = fill_window(v_24h, m3, end_t, highway_vel)
 
-        if elevation_route not in ("-", "nan"):
-            theta_24h[t_start_idx:t_end_idx] = load_and_resample_theta(elevation_route, duration, island_folder)
+        if elevation_route not in ("-", "nan", ""):
+            route = load_route_profile(elevation_route, island_folder)
+            if route is not None:
+                theta_trip, s_sim, L, dh_applied = theta_by_distance(
+                    v_24h[t_start_idx:t_end_idx], *route)
+                theta_24h[t_start_idx:t_end_idx] = theta_trip
+                dh_route = float(route[1][-1] - route[1][0])
+                if s_sim < L:
+                    print(f"  Warning: trip {start_t}-{end_t} ({elevation_route}) covers "
+                          f"{s_sim/1000:.2f} km of a {L/1000:.2f} km route "
+                          f"({100*s_sim/L:.0f}%); elevation change applied {dh_applied:+.0f} m "
+                          f"of {dh_route:+.0f} m")
+                if trip_log is not None:
+                    trip_log.append({
+                        "Isla": island, "Vehículo": sheet_name,
+                        "Inicio": str(start_t), "Fin": str(end_t),
+                        "Ruta": elevation_route,
+                        "Largo ruta GPX (km)": round(L / 1000, 2),
+                        "Distancia simulada (km)": round(s_sim / 1000, 2),
+                        "Ruta recorrida (%)": round(min(100.0, 100 * s_sim / L), 1),
+                        "Desnivel GPX (m)": round(dh_route, 1),
+                        "Desnivel aplicado (m)": round(dh_applied, 1),
+                    })
 
     return v_24h, frr_profile, theta_24h
 
 
-def plot_daily_profile(v_24h, sheet, island, zoom_start=14, zoom_end=17, save_path=None):
+def plot_daily_profile(v_24h, sheet, island, zoom_start=15, zoom_end=17, save_path=None):
     time_h = np.arange(86400) / 3600.0
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 8))
-
-    ax1.plot(time_h, v_24h, color="black", linewidth=0.7, label="Vehicle Speed")
-    ax1.set_title(f"Daily Activity Profile - {sheet} [{island}]")
-    ax1.set_ylabel("Speed (km/h)")
-    ax1.set_xlim(0, 24)
-    ax1.set_xticks(range(0, 25))
-    ax1.legend(loc="upper right", frameon=True)
-    ax1.grid(True, linestyle="--", alpha=0.5)
+    fig, (ax1, ax2) = plot_style.figure(plot_style.WIDTH_MEDIUM, 95, nrows=2, sharey=True)
 
     mask = (time_h >= zoom_start) & (time_h <= zoom_end)
-    ax2.plot(time_h[mask], v_24h[mask], color="red", linewidth=0.8)
-    ax2.set_title(f"Speed Detail ({zoom_start}h - {zoom_end}h)")
-    ax2.set_ylabel("Speed (km/h)")
-    ax2.set_xlabel("Time of Day (h)")
-    ax2.set_xlim(zoom_start, zoom_end)
-    ax2.grid(True, linestyle="--", alpha=0.5)
+    for ax, m, label in [(ax1, np.ones_like(mask), "a"), (ax2, mask, "b")]:
+        ax.plot(time_h[m], v_24h[m], color=plot_style.SPEED_COLOR,
+                linewidth=plot_style.LINE_THIN, rasterized=True)
+        ax.set_ylabel("Speed [km/h]")
+        ax.set_ylim(bottom=0)
+        plot_style.panel_label(ax, label)
+    plot_style.time_axis(ax1)
+    ax1.set_xlabel("Time [h]")
+    plot_style.time_axis(ax2, zoom_start, zoom_end, step=1, minor_step=0.25)
 
-    fig.tight_layout()
     if save_path:
-        fig.savefig(save_path, dpi=150)
-        plt.close(fig)
+        plot_style.save(fig, save_path)
     else:
         plt.show()
 
 
 if __name__ == "__main__":
-    # ── Configuración ──────────────────────────────────────
+    # Configuration
     SHEET        = "PickUp"
     ISLAND       = "Santa Cruz"
-    ZOOM_START_H = 14
+    ZOOM_START_H = 15
     ZOOM_END_H   = 17
-    # ───────────────────────────────────────────────────────
 
     v_24h, _, _ = generate_driving_profile("data/full_activity_profile.xlsx", SHEET, island=ISLAND)
     print(f"Total Distance: {np.sum(v_24h) / 3600.0:.2f} km")

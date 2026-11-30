@@ -10,23 +10,23 @@ def run_batch_analysis(excel_file, vehicle_sheets):
     for sheet in vehicle_sheets:
         print(f"\n--- Analizando modelo: {sheet} ---")
         
-        # 1. Obtener perfiles de base
+        # 1. Base profiles
         v_24h, frr_profile, theta_24 = driving.generate_driving_profile(excel_file, sheet)
         time_h = np.arange(86400) / 3600.0
         
-        # 2. Calcular Potencia requerida y capacidad
+        # 2. Required power and battery capacity
         p_req_kw, battery_cap = power.calculate_power(v_24h, frr_profile, theta_24, excel_file, sheet)
 
-        # 3. Calcular perfiles de SoC
+        # 3. SoC profiles
         soc_no_charge, _, _, _ = soc.calculate_soc(p_req_kw, battery_cap, excel_file, sheet)
         soc_with_charge, consumed, regen, final_s, grid_energy, grid_p_profile = soc.calculate_soc_with_charging(
             p_req_kw, battery_cap, excel_file, sheet
         )
 
-        # Guardar perfil para el análisis de flota
+        # Store the profile for the fleet analysis
         fleet_grid_profiles[sheet] = grid_p_profile
 
-        # --- GRÁFICA 1: Perfil Operativo (suspendida) ---
+        # --- Figure 1: operational profile (disabled) ---
         if True:
             fig1, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(12, 12), sharex=True)
 
@@ -64,7 +64,7 @@ def run_batch_analysis(excel_file, vehicle_sheets):
             plt.xticks(np.arange(0, 25, 1))
             fig1.tight_layout()
 
-        # --- GRÁFICA 2: Comparativa de Autonomía (suspendida) ---
+        # --- Figure 2: range comparison (disabled) ---
         if True:
             fig2, (ax_top, ax_bot) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
 
@@ -91,7 +91,7 @@ def run_batch_analysis(excel_file, vehicle_sheets):
             plt.xticks(np.arange(0, 25, 1))
             fig2.tight_layout()
         
-        # Resumen técnico
+        # Technical summary
         distancia_total = np.sum(v_24h) / 3600.0
         print(f"Total Distance Traveled: {distancia_total:.2f} km")
         print(f"Max Power Request: {np.max(p_req_kw):.2f} kW")
@@ -103,9 +103,9 @@ def run_batch_analysis(excel_file, vehicle_sheets):
 
 
 def plot_fleet_total_consumption(fleet_data):
-    """Grafica la energía consumida por la flota en franjas de 3 horas (kWh apilado por tipo)."""
+    """Plots the fleet energy consumption in 3-hour bands (kWh stacked by vehicle type)."""
     n_bands = 8
-    band_size = 3 * 3600          # segundos por franja
+    band_size = 3 * 3600          # seconds per band
     time_step_h = 1.0 / 3600.0
     band_labels = [f"{h:02d}:00\n{h+3:02d}:00" for h in range(0, 24, 3)]
     x = np.arange(n_bands)
@@ -129,7 +129,7 @@ def plot_fleet_total_consumption(fleet_data):
             bottom += band_energy
             total_band_energy += band_energy
 
-    # Valor de kWh encima de cada barra
+    # kWh value above each bar
     for i, val in enumerate(total_band_energy):
         if val > 0:
             ax.text(i, val + total_band_energy.max() * 0.01, f"{val:.1f}",

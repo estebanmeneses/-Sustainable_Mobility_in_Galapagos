@@ -2,12 +2,14 @@ import numpy as np
 import matplotlib.pyplot as plt
 import pandas as pd
 
+import plot_style
+
 from utils import to_sec, extract_island_data
 from config import CHARGING_POWERS, CHARGING_EFFICIENCY
 
 
 def calculate_soc(p_req_kw, battery_capacity_kwh, excel_file, sheet_name, island=None):
-    """Calcula el perfil de SoC sin carga de red (descarga libre desde el inicio de jornada)."""
+    """Computes the SoC profile without grid charging (free discharge from the start of the working day)."""
     if island is not None:
         activity_df, _ = extract_island_data(excel_file, sheet_name, island)
     else:
@@ -33,7 +35,7 @@ def calculate_soc(p_req_kw, battery_capacity_kwh, excel_file, sheet_name, island
 
 
 def calculate_soc_with_charging(p_req_kw, battery_capacity_kwh, excel_file, sheet_name, island=None):
-    """Calcula el perfil de SoC con períodos de carga de red leídos desde el Excel."""
+    """Computes the SoC profile with the grid charging periods read from the Excel file."""
     if island is not None:
         activity_df, charging_df = extract_island_data(excel_file, sheet_name, island)
     else:
@@ -100,40 +102,30 @@ def calculate_soc_with_charging(p_req_kw, battery_capacity_kwh, excel_file, shee
     return soc_profile, total_consumed, total_regeneration, soc_profile[-1], total_grid_energy, grid_power_profile
 
 
-def plot_soc_profile(soc_no, soc_ch, battery_cap, grid_e, final_s, sheet, island, save_path=None):
+def plot_soc_axes(ax_t, ax_b, soc_no, soc_ch, sheet, island) -> None:
+    """Draws SoC without charging (top) and with grid charging (bottom)."""
     time_h = np.arange(86400) / 3600.0
-    fig, (ax_t, ax_b) = plt.subplots(2, 1, figsize=(12, 10), sharex=True)
-
     min_soc = np.nanmin(soc_no * 100)
-    ax_t.plot(time_h, soc_no * 100, color="red", linewidth=1.5, label="Sin carga (autonomía teórica)")
-    ax_t.fill_between(time_h, soc_no * 100, color="red", alpha=0.1)
-    ax_t.axhline(0, color="black", linewidth=1)
-    ax_t.set_title(f"{sheet} [{island}] — Ciclo de Carga Completo", fontsize=13)
-    ax_t.set_ylabel("SoC (%)")
-    ax_t.set_ylim(min(min_soc - 10, -10), 110)
-    ax_t.grid(True, linestyle="--", alpha=0.4)
-    ax_t.legend(loc="upper right")
 
-    ax_b.plot(time_h, soc_ch * 100, color="green", linewidth=1.5, label="Con carga de red")
-    ax_b.fill_between(time_h, soc_ch * 100, color="green", alpha=0.1)
-    ax_b.set_ylabel("SoC (%)")
-    ax_b.set_xlabel("Hora del día (h)")
-    ax_b.set_ylim(-5, 105)
-    ax_b.grid(True, linestyle="--", alpha=0.4)
+    y_min = min(min_soc - 10, -5)
+    ax_t.plot(time_h, soc_no * 100, color=plot_style.SOC_NO_CHARGE_COLOR,
+              linestyle="--", label="Without charging")
+    ax_t.axhline(0, color=plot_style.AXIS, linewidth=0.6)
+    ax_b.plot(time_h, soc_ch * 100, color=plot_style.SOC_COLOR, label="With grid charging")
+    for ax, label, loc in [(ax_t, "a", "upper right"), (ax_b, "b", "lower left")]:
+        ax.set_ylabel("State of charge [%]")
+        ax.set_ylim(y_min, 105)
+        ax.legend(loc=loc)
+        plot_style.panel_label(ax, label)
+    plot_style.time_axis(ax_b)
 
-    stats_info = (f"Capacidad batería: {battery_cap} kWh\n"
-                  f"Energía de red: {grid_e:.2f} kWh\n"
-                  f"SoC final: {final_s*100:.1f}%")
-    ax_b.text(0.5, 5, stats_info, fontsize=10, verticalalignment="bottom",
-              bbox=dict(facecolor="white", alpha=0.8, edgecolor="gray"))
-    ax_b.legend(loc="upper right")
 
-    plt.xlim(0, 24)
-    plt.xticks(np.arange(0, 25, 1))
-    fig.tight_layout()
+def plot_soc_profile(soc_no, soc_ch, battery_cap, grid_e, final_s, sheet, island, save_path=None):
+    fig, (ax_t, ax_b) = plot_style.figure(plot_style.WIDTH_MEDIUM, 95, nrows=2, sharex=True)
+    plot_soc_axes(ax_t, ax_b, soc_no, soc_ch, sheet, island)
+
     if save_path:
-        fig.savefig(save_path, dpi=150)
-        plt.close(fig)
+        plot_style.save(fig, save_path)
     else:
         plt.show()
 
@@ -142,10 +134,9 @@ if __name__ == "__main__":
     import driving_cycle as driving
     import power_cycle as power
 
-    # ── Configuración ──────────────────────────────────────
+    # Configuration
     SHEET  = "PickUp"
     ISLAND = "Santa Cruz"
-    # ───────────────────────────────────────────────────────
 
     FILE = "data/full_activity_profile.xlsx"
     v_profile, frr_profile, theta = driving.generate_driving_profile(FILE, SHEET, island=ISLAND)

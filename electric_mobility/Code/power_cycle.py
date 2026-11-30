@@ -1,11 +1,13 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
+import plot_style
+
 from utils import load_vehicle_params
 
 
 def calculate_power(v_24h, frr_profile, theta_24, excel_file, sheet_name):
-    """Calcula el perfil de potencia eléctrica requerida para el vehículo dado."""
+    """Computes the required electric power profile for the given vehicle."""
     tech_params = load_vehicle_params(excel_file, sheet_name)
 
     m = float(tech_params.get("Total Mass", 2300.0))
@@ -39,40 +41,28 @@ def calculate_power(v_24h, frr_profile, theta_24, excel_file, sheet_name):
     return p_req_kw, battery_capacity_kwh
 
 
-def plot_power_profile(p_req, sheet, island, zoom_start=14, zoom_end=17, save_path=None):
+def plot_power_profile(p_req, sheet, island, zoom_start=15, zoom_end=17, save_path=None):
     time_axis = np.arange(86400) / 3600.0
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(15, 10))
-
-    ax1.plot(time_axis, p_req, color="black", linewidth=0.7, alpha=0.3)
-    ax1.fill_between(time_axis, p_req, 0, where=(p_req > 0),
-                     color="tab:red", alpha=0.4, label="Power Demand (Traction)")
-    ax1.fill_between(time_axis, p_req, 0, where=(p_req < 0),
-                     color="tab:green", alpha=0.4, label="Energy Recovery (Regeneration)")
-    ax1.axhline(0, color="black", linewidth=0.7)
-    ax1.set_title(f"Required Electric Power Profile - {sheet} [{island}]", fontsize=14)
-    ax1.set_ylabel("Power (kW)")
-    ax1.set_xlim(0, 24)
-    ax1.set_xticks(np.arange(0, 25, 1))
-    ax1.grid(True, linestyle="--", alpha=0.5)
-    ax1.legend(loc="upper right", frameon=True)
+    fig, (ax1, ax2) = plot_style.figure(plot_style.WIDTH_MEDIUM, 100, nrows=2, sharey=True)
 
     zoom_mask = (time_axis >= zoom_start) & (time_axis <= zoom_end)
-    ax2.plot(time_axis[zoom_mask], p_req[zoom_mask], color="black", linewidth=1)
-    ax2.fill_between(time_axis[zoom_mask], p_req[zoom_mask], 0, where=(p_req[zoom_mask] > 0),
-                     color="tab:red", alpha=0.3)
-    ax2.fill_between(time_axis[zoom_mask], p_req[zoom_mask], 0, where=(p_req[zoom_mask] < 0),
-                     color="tab:green", alpha=0.3)
-    ax2.axhline(0, color="black", linewidth=0.8)
-    ax2.set_title(f"Power Detail ({zoom_start}h - {zoom_end}h)", fontsize=13)
-    ax2.set_xlabel("Time of day (h)")
-    ax2.set_ylabel("Power (kW)")
-    ax2.grid(True, linestyle="--", alpha=0.6)
+    for ax, mask, label in [(ax1, np.ones_like(zoom_mask), "a"), (ax2, zoom_mask, "b")]:
+        t, p = time_axis[mask], p_req[mask]
+        ax.plot(t, np.where(p > 0, p, 0), color=plot_style.TRACTION_COLOR,
+                linewidth=plot_style.LINE_THIN, label="Traction", rasterized=True)
+        ax.plot(t, np.where(p < 0, p, 0), color=plot_style.REGEN_COLOR,
+                linewidth=plot_style.LINE_THIN, label="Regenerative braking", rasterized=True)
+        ax.axhline(0, color=plot_style.AXIS, linewidth=0.6)
+        ax.set_ylabel("Power [kW]")
+        plot_style.panel_label(ax, label)
 
-    plt.tight_layout()
-    plt.subplots_adjust(hspace=0.25)
+    plot_style.time_axis(ax1)
+    ax1.set_xlabel("Time [h]")
+    plot_style.time_axis(ax2, zoom_start, zoom_end, step=1, minor_step=0.25)
+    plot_style.legend_below(fig, ncols=2)
+
     if save_path:
-        fig.savefig(save_path, dpi=150)
-        plt.close(fig)
+        plot_style.save(fig, save_path)
     else:
         plt.show()
 
@@ -80,12 +70,11 @@ def plot_power_profile(p_req, sheet, island, zoom_start=14, zoom_end=17, save_pa
 if __name__ == "__main__":
     from driving_cycle import generate_driving_profile
 
-    # ── Configuración ──────────────────────────────────────
+    # Configuration
     SHEET        = "PickUp"
     ISLAND       = "Santa Cruz"
-    ZOOM_START_H = 14
+    ZOOM_START_H = 15
     ZOOM_END_H   = 17
-    # ───────────────────────────────────────────────────────
 
     FILE = "data/full_activity_profile.xlsx"
     v, frr, theta = generate_driving_profile(FILE, SHEET, island=ISLAND)

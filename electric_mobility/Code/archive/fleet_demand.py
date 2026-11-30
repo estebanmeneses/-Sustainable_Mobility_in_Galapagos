@@ -9,7 +9,7 @@ import state_of_charge as soc
 ACTIVITY_FILE = "activity_profile.xlsx"
 FLEET_FILE    = "Prospectiva_Transporte_T_Galapagos.xlsx"
 YEARS         = list(range(2019, 2051))
-BAND_SIZE     = 3 * 3600  # segundos por franja de 3h
+BAND_SIZE     = 3 * 3600  # seconds per 3-hour band
 BAND_LABELS   = [f"{h:02d}:00-{h+3:02d}:00" for h in range(0, 24, 3)]
 
 VEHICLE_SHEETS = ["PickUp", "SUV", "Bus", "Heavy Truck", "Motorcycle", "Micromobilidad"]
@@ -35,7 +35,7 @@ SCENARIOS = {
 
 
 def compute_per_vehicle_band_kwh() -> dict:
-    """Corre el pipeline una vez por tipo y retorna kWh por vehículo para cada franja de 3h."""
+    """Runs the pipeline once per vehicle type and returns kWh per vehicle for each 3-hour band."""
     band_kwh = {}
     for sheet in VEHICLE_SHEETS:
         print(f"  Simulando: {sheet}")
@@ -51,7 +51,7 @@ def compute_per_vehicle_band_kwh() -> dict:
 
 
 def read_santa_cruz_section(fleet_sheet_name: str) -> pd.DataFrame:
-    """Devuelve la sección de Santa Cruz como DataFrame (índice = nombre vehículo, cols = años)."""
+    """Returns the Santa Cruz section as a DataFrame (index = vehicle name, columns = years)."""
     df = pd.read_excel(FLEET_FILE, sheet_name=fleet_sheet_name)
     col0 = df.columns[0]
 
@@ -69,7 +69,7 @@ def read_santa_cruz_section(fleet_sheet_name: str) -> pd.DataFrame:
 
 
 def get_counts(section: pd.DataFrame, fleet_name: str) -> np.ndarray:
-    """Retorna array de counts (shape 32) para el nombre de vehículo dado."""
+    """Returns the vehicle counts (shape 32) for the given vehicle name."""
     idx = section.index.astype(str)
     matches = [i for i in idx if fleet_name.strip().lower() in i.strip().lower()]
     if not matches:
@@ -79,7 +79,7 @@ def get_counts(section: pd.DataFrame, fleet_name: str) -> np.ndarray:
 
 
 def build_demand_matrix(band_kwh: dict, fleet_sheet_name: str) -> np.ndarray:
-    """Construye la matriz de demanda (8 franjas × 32 años) en kWh para Santa Cruz."""
+    """Builds the demand matrix (8 bands × 32 years) in kWh for Santa Cruz."""
     section = read_santa_cruz_section(fleet_sheet_name)
     demand  = np.zeros((8, len(YEARS)))
 
@@ -97,7 +97,7 @@ def build_demand_matrix(band_kwh: dict, fleet_sheet_name: str) -> np.ndarray:
 
 
 def write_to_excel(demand: np.ndarray, output_sheet_name: str) -> None:
-    """Escribe la matriz de demanda como nueva hoja en el Excel de flota."""
+    """Writes the demand matrix as a new sheet in the fleet Excel file."""
     wb = load_workbook(FLEET_FILE)
 
     if output_sheet_name in wb.sheetnames:
@@ -105,14 +105,14 @@ def write_to_excel(demand: np.ndarray, output_sheet_name: str) -> None:
 
     ws = wb.create_sheet(output_sheet_name)
 
-    # Fila 1: encabezado
+    # Row 1: header
     ws.append(["Demanda SC"] + YEARS)
 
-    # Fila 2: "Santa Cruz" + energía diaria total por año (suma de las 8 franjas)
+    # Row 2: "Santa Cruz" + total daily energy per year (sum of the 8 bands)
     daily_totals = demand.sum(axis=0).tolist()
     ws.append(["Santa Cruz"] + [round(v, 4) for v in daily_totals])
 
-    # Filas 3-10: energía por franja horaria
+    # Rows 3-10: energy per time band
     for i, label in enumerate(BAND_LABELS):
         ws.append([label] + [round(v, 4) for v in demand[i]])
 
@@ -121,7 +121,7 @@ def write_to_excel(demand: np.ndarray, output_sheet_name: str) -> None:
 
 
 def plot_per_scenario_demand(all_demands: dict) -> None:
-    """Una gráfica por escenario: demanda del día 2026 en 8 franjas horarias."""
+    """One figure per scenario: 2026 daily demand in 8 time bands."""
     import matplotlib.pyplot as plt
     import matplotlib.cm as cm
 
@@ -162,7 +162,7 @@ def plot_per_scenario_demand(all_demands: dict) -> None:
 
 
 def plot_2026_demand(all_demands: dict) -> None:
-    """Gráfico de barras agrupadas: demanda energética de la flota en 2026 por escenario."""
+    """Grouped bar chart: fleet energy demand in 2026 per scenario."""
     import matplotlib.pyplot as plt
 
     year_idx = YEARS.index(2026)

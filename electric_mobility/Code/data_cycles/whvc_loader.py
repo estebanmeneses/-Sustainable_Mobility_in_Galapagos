@@ -9,14 +9,14 @@ from config import SPEED_LIMIT_URBAN, SPEED_LIMIT_RURAL
 
 
 def load_whvc_cycle():
-    """Carga y escala el ciclo WHVC (vehículos pesados).
+    """Loads and scales the WHVC cycle (heavy-duty vehicles).
 
-    La columna 'time' contiene tiempo acumulado en segundos (timestamps).
-    Se ordenan los puntos, se normaliza el eje de tiempo a 0 e interpola
-    a resolución de 1 segundo.
+    The 'time' column contains cumulative time in seconds (timestamps).
+    Points are sorted, the time axis is shifted to start at 0 and the
+    profile is interpolated to a 1-second resolution.
 
-    Retorna (urban_phase, rural_phase) como DataFrames con columna 'Speed'
-    escaladas a los límites de velocidad de Galápagos.
+    Returns (urban_phase, rural_phase) as DataFrames with a 'Speed' column
+    scaled to the Galapagos speed limits.
     """
     csv_path = os.path.join("data_cycles", "data_whvc.csv")
     df = pd.read_csv(csv_path, header=None, names=["zone", "time", "speed"])
@@ -28,7 +28,7 @@ def load_whvc_cycle():
         times  = phase_df["time"].values
         speeds = phase_df["speed"].values
         t0     = times[0]
-        times_norm = times - t0                     # normalizar a 0
+        times_norm = times - t0                     # shift to start at 0
         t_end  = int(np.ceil(times_norm[-1]))
         t_uniform = np.arange(0, t_end + 1)
         f = interp1d(times_norm, speeds, kind="linear",
